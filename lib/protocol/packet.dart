@@ -69,7 +69,7 @@ class PacketCodec {
   static const int magic1 = 0x55;
   static const int headerSize = 9;
   static const int crcSize = 4;
-  static const int maxPayloadBytes = 128;
+  static const int maxPayloadBytes = 112;
 
   /// Bir [AcousticPacket] nesnesini ham bayt çerçevesine dönüştürür.
   static Uint8List encode(AcousticPacket packet) {

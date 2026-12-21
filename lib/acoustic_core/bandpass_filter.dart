@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'dsp_config.dart';
+import 'config.dart';
 
-/// Basit karmaşık sayı yardımcısı (filtre kutup hesabı için).
+/// Filtre kutup hesabı için karmaşık sayı yardımcısı.
 class _Complex {
   final double re;
   final double im;
@@ -35,7 +35,7 @@ class _Complex {
   double get abs2 => re * re + im * im;
 }
 
-/// Direct Form II Transposed 2. dereceden biquad bölümü.
+/// Direct Form II Transposed 2. derece biquad bölümü.
 class _BiquadSection {
   final double b0;
   final double b1;
@@ -66,7 +66,6 @@ class _BiquadSection {
     _z2 = 0.0;
   }
 
-  /// Verilen normalize açısal frekanstaki (omega = 2*pi*f/fs) kazanç büyüklüğü.
   double magnitudeAt(double omega) {
     final cos1 = math.cos(omega);
     final sin1 = math.sin(omega);
@@ -84,7 +83,7 @@ class _BiquadSection {
 }
 
 /// Bilinear dönüşüm ve frekans ön-eğme (pre-warping) ile tasarlanmış
-/// 4. dereceden Butterworth Bandpass filtresi (2 adet kaskad biquad).
+/// 4. dereceden Butterworth Bandpass filtresi (2 kaskad biquad bölümü).
 class BandpassFilter {
   final List<_BiquadSection> _sections;
   final double sampleRate;
@@ -98,8 +97,6 @@ class BandpassFilter {
     required this.highCutHz,
   }) : _sections = sections;
 
-  /// Belirtilen kesim frekansları arasında 4. dereceden Butterworth bandpass
-  /// filtresi oluşturur.
   factory BandpassFilter({
     required double sampleRate,
     required double lowCutHz,
@@ -107,34 +104,28 @@ class BandpassFilter {
   }) {
     assert(lowCutHz > 0 && lowCutHz < highCutHz && highCutHz < sampleRate / 2);
 
-    // Bilinear dönüşüm için frekans ön-eğme (T = 1 normalize).
     final w1 = 2.0 * math.tan(math.pi * lowCutHz / sampleRate);
     final w2 = 2.0 * math.tan(math.pi * highCutHz / sampleRate);
     final w0 = math.sqrt(w1 * w2);
     final bw = w2 - w1;
     final w0Sq = w0 * w0;
 
-    // 2. dereceden analog Butterworth LPF üst yarı düzlem kutbu:
-    // p = exp(j * 3*pi/4) = (-1 + j) / sqrt(2)
     const invSqrt2 = 0.7071067811865476;
     const protoPole = _Complex(-invSqrt2, invSqrt2);
 
-    // LP -> BP dönüşümü: s^2 - (bw * protoPole) * s + w0^2 = 0
     final bpTerm = protoPole.scale(bw);
     final disc = (bpTerm * bpTerm - _Complex(4.0 * w0Sq, 0.0)).sqrt();
     final sPoleA = (bpTerm + disc).scale(0.5);
     final sPoleB = (bpTerm - disc).scale(0.5);
 
-    // Merkez açısal frekans (her biquad'ı 0 dB'ye normalize etmek için).
     final omegaCenter = 2.0 * math.atan(w0 / 2.0);
 
     _BiquadSection makeBandpassBiquad(_Complex sPole) {
-      // Bilinear dönüşüm: z = (2 + s) / (2 - s)
-      final zPole = (const _Complex(2.0, 0.0) + sPole) / (const _Complex(2.0, 0.0) - sPole);
+      final zPole =
+          (const _Complex(2.0, 0.0) + sPole) / (const _Complex(2.0, 0.0) - sPole);
       final a1 = -2.0 * zPole.re;
       final a2 = zPole.abs2;
 
-      // Bandpass sıfırları z = +1 ve z = -1 -> H(z) = b0 * (1 - z^-2) / D(z)
       final raw = _BiquadSection(
         b0: 1.0,
         b1: 0.0,
@@ -142,8 +133,7 @@ class BandpassFilter {
         a1: a1,
         a2: a2,
       );
-      final gainAtCenter = raw.magnitudeAt(omegaCenter);
-      final b0 = 1.0 / gainAtCenter;
+      final b0 = 1.0 / raw.magnitudeAt(omegaCenter);
 
       return _BiquadSection(
         b0: b0,
@@ -165,21 +155,20 @@ class BandpassFilter {
     );
   }
 
-  /// BFSK veri alımı için standart 17600 Hz – 19900 Hz bandpass filtre.
+  /// MFSK veri alımı için standart 17600 Hz – 19900 Hz bandpass filtre.
   factory BandpassFilter.bfsk() => BandpassFilter(
-        sampleRate: DspConfig.sampleRate.toDouble(),
-        lowCutHz: DspConfig.bandpassLowHz,
-        highCutHz: DspConfig.bandpassHighHz,
+        sampleRate: AcousticConfig.sampleRate.toDouble(),
+        lowCutHz: AcousticConfig.bandpassLowHz,
+        highCutHz: AcousticConfig.bandpassHighHz,
       );
 
   /// Senkronizasyon chirp algılaması için 16500 Hz – 21000 Hz bandpass filtre.
   factory BandpassFilter.chirp() => BandpassFilter(
-        sampleRate: DspConfig.sampleRate.toDouble(),
-        lowCutHz: DspConfig.chirpBandpassLowHz,
-        highCutHz: DspConfig.chirpBandpassHighHz,
+        sampleRate: AcousticConfig.sampleRate.toDouble(),
+        lowCutHz: AcousticConfig.chirpBandpassLowHz,
+        highCutHz: AcousticConfig.chirpBandpassHighHz,
       );
 
-  /// Tek bir örneği filtreler.
   double processSample(double x) {
     var y = x;
     for (int i = 0; i < _sections.length; i++) {
@@ -188,7 +177,6 @@ class BandpassFilter {
     return y;
   }
 
-  /// Bir örnek bloğunu filtreleyip yeni [Float64List] döndürür.
   Float64List processBlock(List<double> input) {
     final out = Float64List(input.length);
     for (int i = 0; i < input.length; i++) {
@@ -197,7 +185,6 @@ class BandpassFilter {
     return out;
   }
 
-  /// Belirtilen frekanstaki (Hz) filtre kazanç büyüklüğünü döndürür.
   double magnitudeAtHz(double freqHz) {
     final omega = 2.0 * math.pi * freqHz / sampleRate;
     var mag = 1.0;
@@ -207,7 +194,6 @@ class BandpassFilter {
     return mag;
   }
 
-  /// Filtre iç durumlarını sıfırlar.
   void reset() {
     for (final s in _sections) {
       s.reset();

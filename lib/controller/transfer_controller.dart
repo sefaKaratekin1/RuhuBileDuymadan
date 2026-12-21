@@ -3,10 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../acoustic_core/acoustic_core.dart';
 import '../audio/audio_engine_interface.dart';
-import '../dsp/demodulator.dart';
-import '../dsp/dsp_config.dart';
-import '../dsp/modulator.dart';
 import '../protocol/arq_session.dart';
 import '../protocol/meta_payload.dart';
 
@@ -21,6 +19,7 @@ class FeedItem {
   final String? sha256Short;
   final String? savedPath;
   final int retransmittedCount;
+  final int fecRepairedErrors;
 
   const FeedItem({
     this.direction,
@@ -32,17 +31,21 @@ class FeedItem {
     this.sha256Short,
     this.savedPath,
     this.retransmittedCount = 0,
+    this.fecRepairedErrors = 0,
   });
 
   bool get isSystem => direction == null;
 }
 
-/// DSP motoru, ARQ oturumu ve platform ses köprüsünü arayüze bağlayan kontrolcü.
+/// AcousticCore DSP motoru, FEC telemetrisi, ARQ oturumu ve platform ses
+/// köprüsünü arayüze bağlayan kontrolcü.
 class TransferController extends ChangeNotifier {
   final AudioBridgeInterface _audioBridge;
-  final UltrasonicModulator _modulator = UltrasonicModulator();
 
-  late final UltrasonicDemodulator _demodulator;
+  AcousticConfig _acousticConfig = const AcousticConfig();
+  late AcousticModulator _modulator;
+  late AcousticDemodulator _demodulator;
+
   ArqSession? _session;
   StreamSubscription<Uint8List>? _pcmSubscription;
 
@@ -54,18 +57,26 @@ class TransferController extends ChangeNotifier {
   bool _initialized = false;
   String? _statusMessage;
 
+  SpectrumSnapshot? _latestSpectrum;
+  int _totalFecRepairs = 0;
+  int _pendingRxFecRepairs = 0;
+  double _lastSnrRatio = 0.0;
+  double _lastChirpCorrelation = 0.0;
+  int _leakageAlertCount = 0;
+  DateTime _lastSpectrumUiNotify = DateTime.fromMillisecondsSinceEpoch(0);
+
   TransferProgressEvent? _activeTransfer;
   final List<FeedItem> _items = <FeedItem>[];
 
-  TransferController({required AudioBridgeInterface audioBridge})
-      : _audioBridge = audioBridge {
-    _demodulator = UltrasonicDemodulator(
-      onFrameDecoded: (event) {
-        _session?.handleDecodeResult(event.result);
-      },
-    );
+  TransferController({
+    required AudioBridgeInterface audioBridge,
+    AcousticConfig initialConfig = const AcousticConfig(),
+  })  : _audioBridge = audioBridge,
+        _acousticConfig = initialConfig {
+    _rebuildAcousticEngines();
   }
 
+  AcousticConfig get acousticConfig => _acousticConfig;
   String get deviceName => _deviceName;
   PeerConnectionState get connectionState => _connectionState;
   String? get peerName => _peerName;
@@ -75,6 +86,12 @@ class TransferController extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   TransferProgressEvent? get activeTransfer => _activeTransfer;
   List<FeedItem> get items => List.unmodifiable(_items);
+
+  SpectrumSnapshot? get latestSpectrum => _latestSpectrum;
+  int get totalFecRepairs => _totalFecRepairs;
+  double get lastSnrRatio => _lastSnrRatio;
+  double get lastChirpCorrelation => _lastChirpCorrelation;
+  int get leakageAlertCount => _leakageAlertCount;
 
   /// Üst bardaki bağlantı durum metni.
   String get connectionLabel {
@@ -86,6 +103,59 @@ class TransferController extends ChangeNotifier {
       case PeerConnectionState.connected:
         return 'Bağlandı: ${_peerName ?? 'Cihaz'}';
     }
+  }
+
+  void _rebuildAcousticEngines() {
+    _modulator = AcousticModulator(config: _acousticConfig);
+    _demodulator = AcousticDemodulator(
+      config: _acousticConfig,
+      onFrameDecoded: _handleDecodedFrame,
+      onSpectrumUpdated: _handleSpectrumUpdate,
+    );
+  }
+
+  void _handleDecodedFrame(DecodedFrameEvent event) {
+    _lastSnrRatio = event.averageSnr;
+    _lastChirpCorrelation = event.chirpCorrelation;
+    if (event.fecCorrectedErrors > 0 || event.headerLengthBitsRepaired > 0) {
+      final repaired = event.fecCorrectedErrors + event.headerLengthBitsRepaired;
+      _totalFecRepairs += repaired;
+      _pendingRxFecRepairs += repaired;
+    }
+    _session?.handleDecodeResult(event.result);
+  }
+
+  void _handleSpectrumUpdate(SpectrumSnapshot snapshot) {
+    _latestSpectrum = snapshot;
+    if (snapshot.ultrasonicActivityDetected) {
+      _leakageAlertCount++;
+    }
+    // Arayüzü yormamak için spektrum bildirimini ~12 Hz ile sınırla.
+    final now = DateTime.now();
+    if (now.difference(_lastSpectrumUiNotify).inMilliseconds >= 80) {
+      _lastSpectrumUiNotify = now;
+      notifyListeners();
+    }
+  }
+
+  /// Modülasyon (2/4/8-FSK) ve FEC (Reed-Solomon / Hamming(8,4) / Kapalı)
+  /// ayarlarını canlı olarak değiştirir.
+  void updateAcousticConfig({
+    ModulationScheme? modulation,
+    FecMode? fecMode,
+  }) {
+    final next = _acousticConfig.copyWith(
+      modulation: modulation,
+      fecMode: fecMode,
+    );
+    if (next.modulation == _acousticConfig.modulation &&
+        next.fecMode == _acousticConfig.fecMode) {
+      return;
+    }
+    _acousticConfig = next;
+    _rebuildAcousticEngines();
+    _statusMessage = 'Profil güncellendi: ${next.profileLabel}';
+    notifyListeners();
   }
 
   /// Kontrolcüyü başlatır, cihaz adını alır ve otomatik dinlemeyi açar.
@@ -153,7 +223,7 @@ class TransferController extends ChangeNotifier {
       final started = await _audioBridge.startListening();
       _isListening = started;
       _statusMessage = started
-          ? 'Dinleniyor (18000 / 19500 Hz @ 48 kHz)'
+          ? 'Dinleniyor (${_acousticConfig.profileLabel} @ 48 kHz)'
           : 'Mikrofon başlatılamadı.';
     } catch (e) {
       _isListening = false;
@@ -223,11 +293,20 @@ class TransferController extends ChangeNotifier {
     }
   }
 
-  /// Yarı-çift yönlü (half-duplex) iletim: kendi hoparlörümüzün sesini
-  /// mikrofonumuzun duymasını engellemek için oynatma sırasında dinlemeyi duraklatır.
+  /// Deneysel BER/SNR benchmark sonuçlarını CSV olarak cihaza kaydeder.
+  Future<String> exportBenchmarkCsv(String csvContent) {
+    final bytes = Uint8List.fromList(utf8.encode(csvContent));
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    return _audioBridge.saveFile(
+      name: 'acoustic_core_benchmark_$stamp.csv',
+      bytes: bytes,
+    );
+  }
+
+  /// Yarı-çift yönlü (half-duplex) iletim.
   Future<void> _transmitFrameHalfDuplex(Uint8List frameBytes) async {
     final pcm16 = _modulator.modulateFrame(frameBytes);
-    final pcmBytes = UltrasonicModulator.int16ToPcmBytes(pcm16);
+    final pcmBytes = AcousticModulator.int16ToPcmBytes(pcm16);
 
     final wasListening = _isListening;
     _isTransmitting = true;
@@ -237,7 +316,7 @@ class TransferController extends ChangeNotifier {
       if (wasListening) {
         await _audioBridge.stopListening();
       }
-      await _audioBridge.playPcm(pcmBytes, sampleRate: DspConfig.sampleRate);
+      await _audioBridge.playPcm(pcmBytes, sampleRate: AcousticConfig.sampleRate);
     } finally {
       _demodulator.reset();
       _isTransmitting = false;
@@ -269,6 +348,12 @@ class TransferController extends ChangeNotifier {
       }
     }
 
+    final repaired =
+        event.direction == TransferDirection.incoming ? _pendingRxFecRepairs : 0;
+    if (event.direction == TransferDirection.incoming) {
+      _pendingRxFecRepairs = 0;
+    }
+
     final body = event.kind == TransferKind.text
         ? utf8.decode(event.data, allowMalformed: true)
         : '${event.name} (${_formatBytes(event.data.length)})';
@@ -293,6 +378,7 @@ class TransferController extends ChangeNotifier {
         sha256Short: shortHash,
         savedPath: savedPath,
         retransmittedCount: event.retransmittedCount,
+        fecRepairedErrors: repaired,
       ),
     );
     notifyListeners();

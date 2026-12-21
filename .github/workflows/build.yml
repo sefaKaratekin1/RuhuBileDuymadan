@@ -144,12 +144,24 @@ jobs:
             exit 1
           fi
 
+          SCENE_STORYBOARD="$(/usr/libexec/PlistBuddy -c "Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneStoryboardFile" build/ios/iphoneos/Runner.app/Info.plist)"
+          echo "UISceneStoryboardFile: ${SCENE_STORYBOARD}"
+          if [ "$SCENE_STORYBOARD" != "Main" ]; then
+            echo "ERROR: UISceneStoryboardFile must be Main to prevent black screen on launch!"
+            exit 1
+          fi
+
+          if [ ! -d build/ios/iphoneos/Runner.app/Base.lproj/Main.storyboardc ]; then
+            echo "ERROR: Base.lproj/Main.storyboardc missing from Runner.app!"
+            exit 1
+          fi
+
       - name: Package unsigned IPA
         run: |
           cd build/ios/iphoneos
           rm -rf Payload "${{ matrix.ipa_name }}"
           mkdir -p Payload
-          cp -R Runner.app Payload/Runner.app
+          cp -a Runner.app Payload/Runner.app
           zip -qr "${{ matrix.ipa_name }}" Payload
           rm -rf Payload
 

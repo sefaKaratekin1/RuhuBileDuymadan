@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ruhu_bile_duymadan/audio/audio_engine_interface.dart';
 import 'package:ruhu_bile_duymadan/main.dart';
@@ -39,7 +41,7 @@ class _FakeAudioBridge implements AudioBridgeInterface {
 }
 
 void main() {
-  testWidgets('Ana ekran sade butonları ve durum etiketini gösterir',
+  testWidgets('Ana ekran ve AcousticCore Laboratuvar ekranı açılır',
       (WidgetTester tester) async {
     final bridge = _FakeAudioBridge();
     await tester.pumpWidget(
@@ -51,5 +53,11 @@ void main() {
     expect(find.text('Ping At'), findsOneWidget);
     expect(find.text('Mesaj Gönder'), findsOneWidget);
     expect(find.text('Dosya Gönder'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.science_outlined));
+    await tester.pumpAndSettle();
+
+    expect(find.text('AcousticCore Laboratuvar'), findsOneWidget);
+    expect(find.text('Deneyi Başlat'), findsOneWidget);
   });
 }

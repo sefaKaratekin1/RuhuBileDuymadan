@@ -222,12 +222,6 @@ private class UltrasonicAudioEngine {
       try configureAudioSession(sampleRate: sampleRate)
 
       let inputNode = engine.inputNode
-      let inputFormat = inputNode.outputFormat(forBus: 0)
-      guard inputFormat.sampleRate > 0 && inputFormat.channelCount > 0 else {
-        onError("Geçersiz mikrofon formatı.")
-        return false
-      }
-
       guard let targetFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16,
         sampleRate: sampleRate,
@@ -238,16 +232,11 @@ private class UltrasonicAudioEngine {
         return false
       }
 
-      guard let audioConverter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-        onError("Ses dönüştürücü başlatılamadı.")
-        return false
-      }
-
       targetInt16Format = targetFormat
-      converter = audioConverter
+      converter = nil
 
       inputNode.removeTap(onBus: 0)
-      inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+      inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
         self?.processInputBuffer(buffer: buffer)
       }
 
@@ -264,7 +253,12 @@ private class UltrasonicAudioEngine {
   }
 
   private func processInputBuffer(buffer: AVAudioPCMBuffer) {
-    guard let audioConverter = converter, let outFormat = targetInt16Format else { return }
+    guard let outFormat = targetInt16Format else { return }
+
+    if converter == nil || converter?.inputFormat != buffer.format {
+      converter = AVAudioConverter(from: buffer.format, to: outFormat)
+    }
+    guard let audioConverter = converter else { return }
 
     let ratio = outFormat.sampleRate / buffer.format.sampleRate
     let outCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)

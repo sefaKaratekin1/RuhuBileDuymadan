@@ -82,9 +82,9 @@ class MetaPayload {
   /// İkili (binary) `META` yükünü üretir.
   Uint8List encode() {
     var nameBytes = utf8.encode(fileName);
-    // Paket maksimum 128 bayt; sabit başlık 40 bayt -> dosya adı max 80 bayt.
-    if (nameBytes.length > 80) {
-      nameBytes = nameBytes.sublist(0, 80);
+    // Paket maksimum 112 bayt; sabit başlık 40 bayt -> dosya adı max 72 bayt.
+    if (nameBytes.length > 72) {
+      nameBytes = nameBytes.sublist(0, 72);
     }
 
     final out = Uint8List(40 + nameBytes.length);

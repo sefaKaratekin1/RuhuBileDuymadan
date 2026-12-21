@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../controller/transfer_controller.dart';
 import '../protocol/arq_session.dart';
 import '../protocol/meta_payload.dart';
+import 'lab_screen.dart';
+import 'spectrum_widget.dart';
 
 /// Tek ekranlı, minimalist ultrasonik metin ve dosya aktarım arayüzü.
 class HomeScreen extends StatefulWidget {
@@ -32,6 +34,14 @@ class _HomeScreenState extends State<HomeScreen> {
     await widget.controller.sendTextMessage(text);
   }
 
+  void _openLab() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LabScreen(controller: widget.controller),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -45,6 +55,15 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 _buildTopBar(ctrl),
                 const Divider(height: 1, color: Color(0xFF232833)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: SpectrumWidget(
+                    snapshot: ctrl.latestSpectrum,
+                    modulation: ctrl.acousticConfig.modulation,
+                    height: 68,
+                    compact: true,
+                  ),
+                ),
                 if (ctrl.activeTransfer != null)
                   _buildProgressBanner(ctrl.activeTransfer!),
                 Expanded(child: _buildFeed(ctrl)),
@@ -77,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
       child: Row(
         children: [
           Expanded(
@@ -120,9 +139,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       Flexible(
                         child: Text(
                           ctrl.statusMessage ??
-                              (ctrl.isListening
-                                  ? 'Dinleme açık (18–19.5 kHz)'
-                                  : 'Dinleme kapalı'),
+                              '${ctrl.acousticConfig.profileLabel} • '
+                              '${ctrl.isListening ? 'Dinleme açık' : 'Kapalı'}',
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 12,
@@ -136,18 +154,27 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 12),
+          IconButton(
+            tooltip: 'Spektrum & Deney Laboratuvarı',
+            onPressed: _openLab,
+            icon: const Icon(
+              Icons.science_outlined,
+              color: Color(0xFF94A3B8),
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 2),
           FilledButton.tonalIcon(
             onPressed: ctrl.isBusy ? null : ctrl.pingDevices,
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF1E293B),
               foregroundColor: const Color(0xFF60A5FA),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
-            icon: const Icon(Icons.wifi_tethering_rounded, size: 18),
+            icon: const Icon(Icons.wifi_tethering_rounded, size: 17),
             label: const Text('Ping At'),
           ),
         ],
@@ -168,7 +195,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: const Color(0xFF151A23),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,13 +246,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ctrl.items.isEmpty) {
       return const Center(
         child: Padding(
-          padding: EdgeInsets.all(32),
+          padding: EdgeInsets.all(28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 Icons.graphic_eq_rounded,
-                size: 44,
+                size: 42,
                 color: Color(0xFF334155),
               ),
               SizedBox(height: 12),
@@ -240,8 +267,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               SizedBox(height: 6),
               Text(
-                'Yakındaki cihazı bulmak için "Ping At" butonuna dokunun '
-                'veya dinleme modunda bekleyin.',
+                'AcousticCore (18.0–19.5 kHz MFSK + FEC) hazır. '
+                'Cihaz bulmak için "Ping At" butonuna dokunun.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -328,6 +355,14 @@ class _HomeScreenState extends State<HomeScreen> {
               runSpacing: 4,
               children: [
                 _buildChecksumChip(item.checksumVerified!, item.sha256Short),
+                if (item.fecRepairedErrors > 0)
+                  Text(
+                    'FEC onarım: ${item.fecRepairedErrors}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
                 if (item.retransmittedCount > 0)
                   Text(
                     'ARQ tekrar: ${item.retransmittedCount}',
