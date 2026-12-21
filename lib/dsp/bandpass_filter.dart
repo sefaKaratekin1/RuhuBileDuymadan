@@ -130,7 +130,7 @@ class BandpassFilter {
 
     _BiquadSection makeBandpassBiquad(_Complex sPole) {
       // Bilinear dönüşüm: z = (2 + s) / (2 - s)
-      final zPole = (_Complex(2.0, 0.0) + sPole) / (_Complex(2.0, 0.0) - sPole);
+      final zPole = (const _Complex(2.0, 0.0) + sPole) / (const _Complex(2.0, 0.0) - sPole);
       final a1 = -2.0 * zPole.re;
       final a2 = zPole.abs2;
 

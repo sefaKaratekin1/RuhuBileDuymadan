@@ -104,7 +104,7 @@ class ArqSession {
 
   // Gönderici durumu
   bool _isSending = false;
-  Completer<_TxFeedback>? _txFeedbackCompleter;
+  Completer<_TxFeedback?>? _txFeedbackCompleter;
   Timer? _txFeedbackTimer;
 
   // Alıcı durumu
