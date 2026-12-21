@@ -1,0 +1,161 @@
+name: Build Android APK & iOS IPA
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze code
+        run: flutter analyze
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Generate missing Android scaffold files
+        run: flutter create . --platforms=android --org com.ruhubileduymadan --project-name ruhu_bile_duymadan
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuhuBileDuymadan-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  build-ios:
+    name: Build iOS IPA (${{ matrix.label }})
+    needs: test
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: latest
+            label: "Current iOS"
+            deployment_target: "latest"
+            ipa_name: RuhuBileDuymadan-ios-latest-unsigned.ipa
+            artifact_name: RuhuBileDuymadan-ios-latest-unsigned-ipa
+          - variant: ios16
+            label: "iOS 16"
+            deployment_target: "16.0"
+            ipa_name: RuhuBileDuymadan-ios16-unsigned.ipa
+            artifact_name: RuhuBileDuymadan-ios16-unsigned-ipa
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Generate missing iOS scaffold files
+        run: flutter create . --platforms=ios --org com.ruhubileduymadan --project-name ruhu_bile_duymadan
+
+      - name: Configure iOS deployment target
+        run: |
+          if [ "${{ matrix.deployment_target }}" = "latest" ]; then
+            TARGET_IOS="$(xcrun --sdk iphoneos --show-sdk-version | awk -F. '{print $1".0"}')"
+          else
+            TARGET_IOS="${{ matrix.deployment_target }}"
+          fi
+          echo "TARGET_IOS=${TARGET_IOS}" >> "$GITHUB_ENV"
+          echo "Configured iOS deployment target: ${TARGET_IOS}"
+
+          sed -i '' -E "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = ${TARGET_IOS};/g" ios/Runner.xcodeproj/project.pbxproj
+
+          if [ -f ios/Flutter/AppFrameworkInfo.plist ]; then
+            /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion ${TARGET_IOS}" ios/Flutter/AppFrameworkInfo.plist || \
+              /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string ${TARGET_IOS}" ios/Flutter/AppFrameworkInfo.plist
+          fi
+
+          for xcconfig in ios/Flutter/Release.xcconfig ios/Flutter/Debug.xcconfig; do
+            if [ -f "$xcconfig" ]; then
+              if grep -q '^IPHONEOS_DEPLOYMENT_TARGET=' "$xcconfig"; then
+                sed -i '' -E "s/^IPHONEOS_DEPLOYMENT_TARGET=.*/IPHONEOS_DEPLOYMENT_TARGET=${TARGET_IOS}/" "$xcconfig"
+              else
+                printf '\nIPHONEOS_DEPLOYMENT_TARGET=%s\n' "$TARGET_IOS" >> "$xcconfig"
+              fi
+            fi
+          done
+
+          if [ -f ios/Podfile ]; then
+            sed -i '' -E "s/^#?[[:space:]]*platform :ios, *'[0-9.]+'/platform :ios, '${TARGET_IOS}'/" ios/Podfile
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Verify built MinimumOSVersion
+        run: |
+          BUILT_MIN_IOS="$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/ios/iphoneos/Runner.app/Info.plist)"
+          echo "Expected MinimumOSVersion: ${TARGET_IOS}"
+          echo "Actual MinimumOSVersion:   ${BUILT_MIN_IOS}"
+          if [ "$BUILT_MIN_IOS" != "$TARGET_IOS" ]; then
+            echo "ERROR: MinimumOSVersion mismatch!"
+            exit 1
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          cd build/ios/iphoneos
+          rm -rf Payload "${{ matrix.ipa_name }}"
+          mkdir -p Payload
+          cp -R Runner.app Payload/Runner.app
+          zip -qr "${{ matrix.ipa_name }}" Payload
+          rm -rf Payload
+
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: build/ios/iphoneos/${{ matrix.ipa_name }}
+          if-no-files-found: error
