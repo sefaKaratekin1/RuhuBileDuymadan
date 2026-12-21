@@ -30,9 +30,11 @@ void main() {
       const binHz = fs / fftSize;
 
       for (final targetHz in [18000.0, 18500.0, 19000.0, 19500.0]) {
-        final signal = Float64List.generate(
-          fftSize,
-          (i) => 0.7 * math.sin(2.0 * math.pi * targetHz * i / fs),
+        final signal = Float64List.fromList(
+          List<double>.generate(
+            fftSize,
+            (i) => 0.7 * math.sin(2.0 * math.pi * targetHz * i / fs),
+          ),
         );
         final snap = Fft.analyzeBand(
           signal,
