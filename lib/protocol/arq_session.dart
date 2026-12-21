@@ -237,6 +237,11 @@ class ArqSession {
       var retransmitted = 0;
 
       for (int round = 0; round <= maxArqRounds; round++) {
+        // Yanıt dinleyicisini paketleri göndermeden önce hazırla ki anında gelen
+        // NACK / ACK_ALL paketleri (ve loopback testleri) asla kaçırılmasın.
+        final feedbackCompleter = Completer<_TxFeedback?>();
+        _txFeedbackCompleter = feedbackCompleter;
+
         for (final idx in toSend) {
           if (_disposed) return false;
           if (round > 0) retransmitted++;
@@ -263,7 +268,7 @@ class ArqSession {
         }
 
         // 3. Alıcıdan ACK_ALL veya NACK bekle.
-        final feedback = await _waitForTxFeedback();
+        final feedback = await _awaitTxFeedback(feedbackCompleter);
         if (feedback == null) {
           onLog('Alıcıdan yanıt alınamadı (zaman aşımı).');
           onProgress(TransferProgressEvent(
@@ -366,10 +371,11 @@ class ArqSession {
     }
   }
 
-  Future<_TxFeedback?> _waitForTxFeedback() {
+  Future<_TxFeedback?> _awaitTxFeedback(Completer<_TxFeedback?> completer) {
     _txFeedbackTimer?.cancel();
-    final completer = Completer<_TxFeedback?>();
-    _txFeedbackCompleter = completer;
+    if (completer.isCompleted) {
+      return completer.future;
+    }
     _txFeedbackTimer = Timer(arqWaitTimeout, () {
       if (!completer.isCompleted) {
         completer.complete(null);

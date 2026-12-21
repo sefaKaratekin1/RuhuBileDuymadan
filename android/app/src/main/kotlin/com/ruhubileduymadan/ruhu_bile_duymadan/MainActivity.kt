@@ -69,7 +69,8 @@ class MainActivity : FlutterActivity() {
             }
 
             "startListening" -> {
-                val hasPerm = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                val hasPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
                 if (!hasPerm) {
                     result.error("PERMISSION_DENIED", "Mikrofon izni verilmedi.", null)

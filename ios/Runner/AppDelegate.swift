@@ -356,15 +356,6 @@ private class UltrasonicAudioEngine {
 
       playerNode.stop()
 
-      var completed = false
-      let finishOnce: () -> Void = {
-        DispatchQueue.main.async {
-          guard !completed else { return }
-          completed = true
-          completion(nil)
-        }
-      }
-
       playerNode.scheduleBuffer(
         pcmBuffer,
         at: nil,
@@ -372,7 +363,7 @@ private class UltrasonicAudioEngine {
         completionCallbackType: .dataPlayedBack
       ) { _ in
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-          finishOnce()
+          completion(nil)
         }
       }
       playerNode.play()
